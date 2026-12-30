@@ -1112,6 +1112,12 @@ HRESULT Context_Initialize(ITfContext *iface, ITfDocumentMgr *manager)
     return S_OK;
 }
 
+BOOL Context_HasTextStore(ITfContext *iface)
+{
+    Context *This = impl_from_ITfContext(iface);
+    return This->pITextStoreACP != NULL;
+}
+
 HRESULT Context_Uninitialize(ITfContext *iface)
 {
     Context *This = impl_from_ITfContext(iface);

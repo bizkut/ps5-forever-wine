@@ -27,6 +27,8 @@
 #include "winbase.h"
 #include "winreg.h"
 #include "winuser.h"
+#include "imm.h"
+#include "ntuser.h"
 #include "shlwapi.h"
 #include "winerror.h"
 #include "objbase.h"
@@ -548,12 +550,9 @@ static HRESULT WINAPI ThreadMgr_GetFocus(ITfThreadMgrEx *iface, ITfDocumentMgr *
     return S_OK;
 }
 
-static HRESULT WINAPI ThreadMgr_SetFocus(ITfThreadMgrEx *iface, ITfDocumentMgr *pdimFocus)
+static HRESULT set_document_focus(ThreadMgr *This, ITfDocumentMgr *pdimFocus)
 {
-    ThreadMgr *This = impl_from_ITfThreadMgrEx(iface);
     ITfDocumentMgr *check;
-
-    TRACE("(%p) %p\n",This,pdimFocus);
 
     if (!pdimFocus)
         check = NULL;
@@ -567,6 +566,42 @@ static HRESULT WINAPI ThreadMgr_SetFocus(ITfThreadMgrEx *iface, ITfDocumentMgr *
 
     This->focus = check;
     return S_OK;
+}
+
+#ifdef __WINE_PS5__
+/* Chromium reports its text fields, password fields included, through TSF and
+ * not IMM: the document that takes the focus has a text store for a field and
+ * none otherwise. Pass that on the way an IMM editor would, so that the driver
+ * can show its on-screen keyboard. */
+static void update_text_input_focus(ITfDocumentMgr *docmgr)
+{
+    ITfContext *context = NULL;
+    HWND hwnd = GetFocus();
+    BOOL text = FALSE;
+
+    if (!hwnd) return;
+    if (docmgr && SUCCEEDED(ITfDocumentMgr_GetTop(docmgr, &context)) && context)
+    {
+        text = Context_HasTextStore(context);
+        ITfContext_Release(context);
+    }
+    TRACE("%p text field %d\n", hwnd, text);
+    NtUserAssociateInputContext(hwnd, NULL, text ? IACE_DEFAULT : 0);
+}
+#endif
+
+static HRESULT WINAPI ThreadMgr_SetFocus(ITfThreadMgrEx *iface, ITfDocumentMgr *pdimFocus)
+{
+    ThreadMgr *This = impl_from_ITfThreadMgrEx(iface);
+    HRESULT hr;
+
+    TRACE("(%p) %p\n",This,pdimFocus);
+
+    hr = set_document_focus(This, pdimFocus);
+#ifdef __WINE_PS5__
+    if (SUCCEEDED(hr)) update_text_input_focus(pdimFocus);
+#endif
+    return hr;
 }
 
 static LRESULT CALLBACK ThreadFocusHookProc(int nCode, WPARAM wParam, LPARAM lParam)
@@ -599,7 +634,7 @@ static LRESULT CALLBACK ThreadFocusHookProc(int nCode, WPARAM wParam, LPARAM lPa
             {
                 TRACE("Triggering Associated window focus\n");
                 if (This->focus != wnd->docmgr)
-                    ThreadMgr_SetFocus(&This->ITfThreadMgrEx_iface, wnd->docmgr);
+                    set_document_focus(This, wnd->docmgr);
                 break;
             }
         }
