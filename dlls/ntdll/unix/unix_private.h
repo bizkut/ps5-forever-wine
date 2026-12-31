@@ -103,6 +103,13 @@ static inline BOOL is_arm64ec(void)
             main_image_info.Machine == IMAGE_FILE_MACHINE_AMD64);
 }
 
+/* A PE caller sets only the low byte (or word) of a small syscall argument, but
+ * clang expects its caller to extend it and may test the whole register. Read
+ * such an argument again at its own size, ahead of the other declarations. */
+#define SYSCALL_SMALL_ARG(arg) \
+    const char arg##_reread __attribute__((unused)) = \
+        ((arg) = *(volatile __typeof__(arg) *)&(arg), 0)
+
 /* thread private data, stored in NtCurrentTeb()->GdiTebBatch */
 struct ntdll_thread_data
 {
