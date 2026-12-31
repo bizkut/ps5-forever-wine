@@ -523,12 +523,11 @@ static void ps5_unwind_poll_tune(void)
     if (!NtReadFile( file, NULL, NULL, NULL, &io, buffer, sizeof(buffer) - 1, &offset, NULL ))
     {
         buffer[io.Information] = 0;
+        /* The launcher's default file has all its switches on one line. */
         for (line = buffer; *line; line = end)
         {
-            end = strchr( line, '\n' );
-            if (end) *end++ = 0;
-            else end = line + strlen(line);
-            if (*line && line[strlen(line) - 1] == '\r') line[strlen(line) - 1] = 0;
+            for (end = line; *end && *end != '\n' && *end != '\r' && *end != ' '; end++) /* nothing */;
+            if (*end) *end++ = 0;
             if (!strcmp( line, "unwind_cache=on" )) enabled = 1;
             if (!strcmp( line, "unwind_cache=off" )) enabled = 0;
             if (!strcmp( line, "unwind_verify=on" )) verify = 1;
