@@ -144,6 +144,7 @@ static int title_buffer_path_needs_mutation( const char *path );
 static NTSTATUS title_buffer_flush_directory_reason( const char *path, unsigned int reason );
 static NTSTATUS title_buffer_flush_fd_reason( HANDLE handle, int fd, unsigned int reason );
 static NTSTATUS title_buffer_disable_for_link(void);
+static off_t title_buffer_pending_end( HANDLE handle );
 #endif
 
 #ifdef __PROSPERO__
@@ -6201,13 +6202,19 @@ NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
     unsigned int reparse_tag;
     unsigned int options;
     unsigned int status;
+#ifdef __PROSPERO__
+    off_t pending_end = 0;
+#endif
 
     TRACE( "(%p,%p,%p,0x%08x,0x%08x)\n", handle, io, ptr, len, class);
 
     io->Information = 0;
 #ifdef __PROSPERO__
     title_write_trace_op_begin( handle, WINE_PS5_WRITE_TRACE_QUERY );
-    if ((status = ps5_title_flush_coalesced_write_reason(
+    /* WoW asks for the size after every record it writes: answer that without
+     * writing out the merged data, or merging would gain nothing. */
+    if (class == FileStandardInformation) pending_end = title_buffer_pending_end( handle );
+    if (!pending_end && (status = ps5_title_flush_coalesced_write_reason(
             handle, WINE_PS5_TITLE_BUFFER_BARRIER_QUERY )))
         return io->Status = status;
 #endif
@@ -6245,6 +6252,13 @@ NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
                 status = errno_to_status( errno );
             else
             {
+#ifdef __PROSPERO__
+                if (S_ISREG( st.st_mode ) && pending_end > st.st_size)
+                {
+                    st.st_size = pending_end;
+                    if ((off_t)st.st_blocks * 512 < pending_end) st.st_blocks = (pending_end + 511) / 512;
+                }
+#endif
                 fill_file_info( &st, attr, info, class );
                 info->DeletePending = FALSE; /* FIXME */
             }
@@ -9288,6 +9302,33 @@ retry:
     *generation = title_buffer_mutation_generation;
     title_buffer_unlock( &lock );
     return need;
+}
+
+/* Where this handle's file ends once its merged writes are written out, or 0
+ * when it has none or an earlier failure is still to be reported. Read this
+ * before the file's own size: a write-out in between makes that as large. */
+static off_t title_buffer_pending_end( HANDLE handle )
+{
+    struct wine_ps5_title_lock lock;
+    unsigned int i;
+    off_t end = 0;
+    int index;
+
+    title_buffer_lock( &lock );
+    if ((index = title_buffer_find_handle_locked( handle )) != -1)
+    {
+        for (i = 0; i < WINE_PS5_TITLE_BUFFER_RUNS; i++)
+        {
+            const struct title_buffer_run *run = &title_buffer.runs[i];
+
+            if (run->pending_status) break;
+            if (run->length && run->dev == title_buffer.runs[index].dev &&
+                run->ino == title_buffer.runs[index].ino && run->end > end) end = run->end;
+        }
+        if (i < WINE_PS5_TITLE_BUFFER_RUNS) end = 0;
+    }
+    title_buffer_unlock( &lock );
+    return end;
 }
 
 static int title_buffer_resolve_start( HANDLE handle, int fd, int need_path,

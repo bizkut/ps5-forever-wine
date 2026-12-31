@@ -544,12 +544,38 @@ static inline int wine_ps5_title_buffer_battlenet_path( const char *path, const 
 }
 
 
+/* The tables WoW rebuilds at every login, such as
+ * _retail_/Cache/ADB/enUS/ItemSparse32.tmp: thousands of records written one by
+ * one on the main thread, and deleted or renamed afterwards. */
+static inline int wine_ps5_title_buffer_wow_cache_path( const char *path, const char *root )
+{
+    const char *part, *end;
+    int product = 0, cache = 0;
+
+    if (!wine_ps5_title_buffer_under_root( path, root )) return 0;
+    for (part = path + strlen( root ); *part == '/'; part++);
+    for (; *part; part = end)
+    {
+        for (end = part; *end && *end != '/'; end++);
+        if (!*end)
+            return cache && end - part > 4 && wine_ps5_title_buffer_component( end - 4, 4, ".tmp" );
+        if (wine_ps5_title_buffer_component( part, end - part, "." ) ||
+            wine_ps5_title_buffer_component( part, end - part, ".." )) return 0;
+        if (product && wine_ps5_title_buffer_component( part, end - part, "cache" )) cache = 1;
+        product = end - part > 2 && *part == '_' && end[-1] == '_';
+        while (*end == '/') end++;
+    }
+    return 0;
+}
+
 static inline int wine_ps5_title_buffer_path( const char *path, const char *c_root,
                                               const char *w_root )
 {
     const char *part, *end, *parent, *parent_end, *name, *name_end;
 
     if (wine_ps5_title_buffer_battlenet_path( path, c_root )) return 1;
+    if (wine_ps5_title_buffer_wow_cache_path( path, c_root ) ||
+        wine_ps5_title_buffer_wow_cache_path( path, w_root )) return 1;
     if (wine_ps5_title_buffer_under_root( path, c_root )) part = path + strlen( c_root );
     else if (wine_ps5_title_buffer_under_root( path, w_root )) part = path + strlen( w_root );
     else return 0;
